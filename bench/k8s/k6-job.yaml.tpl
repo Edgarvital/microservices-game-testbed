@@ -14,6 +14,7 @@ spec:
     metadata:
       labels:
         app: bench-k6
+        role: loadgen          # passa pelas network policies do C3/C4
       annotations:
         ${K6_SIDECAR_ANNOTATION}
     spec:

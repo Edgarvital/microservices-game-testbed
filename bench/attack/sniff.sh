@@ -54,9 +54,12 @@ EOF
 kubectl wait --for=condition=Ready "pod/$SNIFFER" -n "$NAMESPACE" --timeout=40s >/dev/null 2>&1 || true
 sleep 1
 log "gerando trafego leste-oeste durante a captura..."
-kubectl run "sniff-gen-$RANDOM" -n "$NAMESPACE" --image="$CURL_IMAGE" --restart=Never -i --rm -q \
-  --labels=role=loadgen -- \
-  sh -c "for i in \$(seq 1 300); do curl -s -o /dev/null http://${TARGET_APP}:8080/api/inventory/11111111-1111-1111-1111-111111111111; done" >/dev/null 2>&1 || true
+# gerador NAO-bloqueante (sem -i): cria o pod e segue; sniff.sh le o SNIFFER, nao o gerador.
+# O loop se encerra sozinho apos DURATION (limite por 'date', robusto - nao depende de 'timeout'
+# na imagem). --max-time evita travar se o netpol bloquear a conexao. O cleanup remove o pod (loadgen).
+kubectl run "sniff-gen-$RANDOM" -n "$NAMESPACE" --image="$CURL_IMAGE" --restart=Never \
+  --labels=role=loadgen --command -- \
+  sh -c "end=\$(( \$(date +%s) + $DURATION )); while [ \$(date +%s) -lt \$end ]; do curl -s --max-time 2 -o /dev/null http://${TARGET_APP}:8080/api/inventory/11111111-1111-1111-1111-111111111111; done" >/dev/null 2>&1 || true
 
 # espera a captura encerrar (timeout do tcpdump) e le os logs
 kubectl wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$SNIFFER" -n "$NAMESPACE" --timeout="$((DURATION+20))s" >/dev/null 2>&1 || true

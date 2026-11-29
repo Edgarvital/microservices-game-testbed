@@ -15,6 +15,7 @@ spec:
     metadata:
       labels:
         app: bench-ghz
+        role: loadgen          # passa pelas network policies do C3/C4
       annotations:
         # A carga precisa passar pelo sidecar; sem ele, STRICT rejeitaria.
         # ${GHZ_SIDECAR_ANNOTATION} vira 'sidecar.istio.io/inject: "true"' (B/C)

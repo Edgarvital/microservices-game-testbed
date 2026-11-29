@@ -64,7 +64,7 @@ if [ "$REUSE" = "1" ] && [ -n "$extracted_secret" ] && command -v openssl >/dev/
   # chama o inventory de dentro do cluster (um pod curl efemero)
   code="$(kubectl run a3-reuse-$RANDOM -n "$NAMESPACE" --image=curlimages/curl:8.10.1 --restart=Never -i --rm -q \
       --labels=role=attacker -- \
-      curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
+      curl -s --max-time 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
       "http://inventory-service:8080/api/inventory/$PLAYER_ID" 2>/dev/null || true)"
   log "reuso: inventory respondeu HTTP $code (200 = token forjado ACEITO = reuso bem-sucedido)"
   echo "$COND,REUSE,inventory,${code:-erro},$([ "${code:-}" = "200" ] && echo ACEITO || echo REJEITADO)" >> "$OUT"
