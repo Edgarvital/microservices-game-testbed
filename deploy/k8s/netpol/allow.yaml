@@ -1,0 +1,189 @@
+# C3 - Liberacoes explicitas (allow) sobre o default-deny. Cada regra corresponde a uma
+# dependencia REAL do sistema, extraida dos ConfigMaps (fonte da verdade):
+#   matchmaking -> inventory:8080 (REST) | battle -> inventory:8081 (gRPC)
+#   matchmaking -> redis:6379 | battle -> redis:6379
+#   auth -> auth-db:5432 | inventory -> inventory-db:5432 | matchmaking -> matchmaking-db:5432
+# Os geradores de carga (Jobs do bench, label role=loadgen) simulam clientes legitimos:
+#   loadgen -> matchmaking:8080 (k6) | loadgen -> inventory:8081 (ghz)
+#
+# NetworkPolicy e aditiva e, com default-deny nos dois sentidos, cada aresta A->B precisa de
+# DUAS regras: egress em A (pode sair para B) e ingress em B (pode receber de A).
+#
+# NOTA 1 (loadgen): os Jobs do bench/run.sh precisam ganhar a label role=loadgen (passo de
+#   integracao do harness). Sem ela, a carga e bloqueada no C3 - de proposito.
+# NOTA 2 (cliente externo / WebSocket do battle): o ingress norte-sul real entra pelo Istio
+#   Ingress Gateway; a liberacao viria do namespace do gateway (ex.: istio-system,
+#   podSelector istio: ingressgateway). No experimento, a carga e in-cluster (loadgen).
+
+# ======================= EGRESS (origem -> dependencias) =======================
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-auth-service
+  namespace: onlinegame
+spec:
+  podSelector:
+    matchLabels:
+      app: auth-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app: auth-db } }
+      ports: [{ protocol: TCP, port: 5432 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-inventory-service
+  namespace: onlinegame
+spec:
+  podSelector:
+    matchLabels:
+      app: inventory-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app: inventory-db } }
+      ports: [{ protocol: TCP, port: 5432 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-matchmaking-service
+  namespace: onlinegame
+spec:
+  podSelector:
+    matchLabels:
+      app: matchmaking-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app: matchmaking-db } }
+      ports: [{ protocol: TCP, port: 5432 }]
+    - to:
+        - podSelector: { matchLabels: { app: redis } }
+      ports: [{ protocol: TCP, port: 6379 }]
+    - to:
+        - podSelector: { matchLabels: { app: inventory-service } }
+      ports: [{ protocol: TCP, port: 8080 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-battle-service
+  namespace: onlinegame
+spec:
+  podSelector:
+    matchLabels:
+      app: battle-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app: redis } }
+      ports: [{ protocol: TCP, port: 6379 }]
+    - to:
+        - podSelector: { matchLabels: { app: inventory-service } }
+      ports: [{ protocol: TCP, port: 8081 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-loadgen
+  namespace: onlinegame
+spec:
+  podSelector:
+    matchLabels:
+      role: loadgen
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app: matchmaking-service } }
+      ports: [{ protocol: TCP, port: 8080 }]
+    - to:
+        - podSelector: { matchLabels: { app: inventory-service } }
+      ports: [{ protocol: TCP, port: 8081 }]
+
+# ======================= INGRESS (destino <- chamadores legitimos) =======================
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-inventory-service
+  namespace: onlinegame
+spec:
+  podSelector:
+    matchLabels:
+      app: inventory-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: matchmaking-service } }
+      ports: [{ protocol: TCP, port: 8080 }]        # REST
+    - from:
+        - podSelector: { matchLabels: { app: battle-service } }
+          # gRPC vem do battle; loadgen (ghz) tambem exercita a porta 8081
+        - podSelector: { matchLabels: { role: loadgen } }
+      ports: [{ protocol: TCP, port: 8081 }]        # gRPC
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-auth-db
+  namespace: onlinegame
+spec:
+  podSelector: { matchLabels: { app: auth-db } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: auth-service } } }]
+      ports: [{ protocol: TCP, port: 5432 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-inventory-db
+  namespace: onlinegame
+spec:
+  podSelector: { matchLabels: { app: inventory-db } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: inventory-service } } }]
+      ports: [{ protocol: TCP, port: 5432 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-matchmaking-db
+  namespace: onlinegame
+spec:
+  podSelector: { matchLabels: { app: matchmaking-db } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: matchmaking-service } } }]
+      ports: [{ protocol: TCP, port: 5432 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-redis
+  namespace: onlinegame
+spec:
+  podSelector: { matchLabels: { app: redis } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: matchmaking-service } }
+        - podSelector: { matchLabels: { app: battle-service } }
+      ports: [{ protocol: TCP, port: 6379 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-matchmaking-service
+  namespace: onlinegame
+spec:
+  podSelector: { matchLabels: { app: matchmaking-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { role: loadgen } } }]   # k6 (cliente externo via gateway: ver NOTA 2)
+      ports: [{ protocol: TCP, port: 8080 }]

@@ -1,0 +1,42 @@
+# C3 - Isolamento de rede (Zero Trust): nega TODO trafego por padrao (ingress + egress)
+# no namespace onlinegame, e libera so o DNS (necessario para a descoberta de servicos).
+# As conexoes legitimas sao liberadas em allow.yaml. O que nao estiver liberado fica
+# BLOQUEADO - e e isso que o teste de movimento lateral (bench/attack/lateral-move.sh) evidencia.
+#
+# ENFORCEMENT: requer um CNI que aplique NetworkPolicy (ex.: Calico). O kindnet (kind) e o
+# flannel (k3s padrao) NAO aplicam; ver deploy/k8s/netpol/README.md.
+#
+# Flag C3: aplicar (kubectl apply -f deploy/k8s/netpol/) = ON; remover (kubectl delete) = OFF.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: onlinegame
+spec:
+  podSelector: {}            # todos os pods do namespace
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# DNS e necessario para quase tudo (resolver nomes de Service). Liberado para todos os pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: onlinegame
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
