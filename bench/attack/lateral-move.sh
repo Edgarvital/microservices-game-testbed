@@ -41,9 +41,24 @@ log() { echo "[latmove] $*" >&2; }
 cleanup() { kubectl delete pod "$ATTACKER" -n "$NAMESPACE" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-log "subindo pod atacante '$ATTACKER' (sem labels legitimos) no namespace $NAMESPACE"
-kubectl run "$ATTACKER" -n "$NAMESPACE" --image="$IMAGE" --restart=Never \
-  --labels="role=attacker" --command -- sh -c 'sleep 3600' >/dev/null
+log "subindo pod atacante '$ATTACKER' (sem labels legitimos, FORA da malha) no namespace $NAMESPACE"
+# A annotation sidecar.istio.io/inject=false e CRUCIAL sob mesh (C1/C4): com sidecar, o `nc` conecta
+# no Envoy local e reporta OPEN mesmo com o trafego real bloqueado, mascarando o netpol/mTLS.
+cat <<EOF | kubectl apply -f - >/dev/null
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $ATTACKER
+  namespace: $NAMESPACE
+  labels: { role: attacker }
+  annotations: { sidecar.istio.io/inject: "false" }
+spec:
+  restartPolicy: Never
+  containers:
+    - name: attacker
+      image: $IMAGE
+      command: ["sh","-c","sleep 3600"]
+EOF
 kubectl wait --for=condition=Ready "pod/$ATTACKER" -n "$NAMESPACE" --timeout=60s >/dev/null
 
 # expected depende da condicao: em c0 esperamos OPEN; em qualquer coisa != c0, esperamos BLOCKED.
