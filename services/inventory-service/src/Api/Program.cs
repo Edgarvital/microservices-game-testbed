@@ -10,6 +10,7 @@ using OnlineGame.InventoryService.Api.Middleware;
 using OnlineGame.Inventory.V1;
 using OnlineGame.InventoryService.Infrastructure;
 using OnlineGame.InventoryService.Infrastructure.Persistence;
+using OnlineGame.InventoryService.Infrastructure.Security;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -28,10 +29,25 @@ builder.Services.AddControllers();
 builder.Services.AddGrpc();
 builder.Services.AddInfrastructure(builder.Configuration);
 
-var jwtSecret = builder.Configuration["Jwt:Secret"];
+// C2 - resolve o segredo do JWT pelo provider configurado (feature flag Secrets:Provider).
+//   Local (baseline C0/C1/C3): le Jwt:Secret / JWT_SECRET (segredo estatico).
+//   Vault (C2/C4): busca do KV v2 no MESMO path do auth, compartilhando o HS256 e permitindo rotacao.
+string jwtSecret;
+{
+    var secretsProvider = builder.Configuration["Secrets:Provider"];
+    if (string.Equals(secretsProvider, "Vault", StringComparison.OrdinalIgnoreCase))
+    {
+        using var vaultHttp = new HttpClient();
+        jwtSecret = await new VaultSecretProvider(vaultHttp, builder.Configuration).GetJwtSecretAsync();
+    }
+    else
+    {
+        jwtSecret = await new LocalSecretProvider(builder.Configuration).GetJwtSecretAsync();
+    }
+}
 if (string.IsNullOrWhiteSpace(jwtSecret))
 {
-    throw new InvalidOperationException("Jwt:Secret is required.");
+    throw new InvalidOperationException("JWT secret was not resolved (provider returned empty).");
 }
 
 var jwtSecretBytes = Encoding.UTF8.GetBytes(jwtSecret);
