@@ -18,7 +18,13 @@ SCENARIO_LABEL = {
     "A": "A - sem mesh",
     "B": "B - mesh, mTLS OFF",
     "C": "C - mesh, mTLS ON",
+    "C0": "C0 baseline", "C1": "C1 mTLS", "C2": "C2 Vault",
+    "C3": "C3 netpol", "C4": "C4 defesa-em-profundidade",
 }
+
+
+def label(name):
+    return SCENARIO_LABEL.get(name, name)
 
 
 def ns_to_ms(v):
@@ -84,7 +90,7 @@ def fmt(mean, sd):
 def collect(root, tool, parser, filename):
     """Retorna {scenario: {metric: [valores por rep]}}"""
     out = {}
-    for scen_dir in sorted(p for p in root.iterdir() if p.is_dir() and p.name in SCENARIO_LABEL):
+    for scen_dir in sorted(p for p in root.iterdir() if p.is_dir()):
         per_metric = {}
         for rep_dir in sorted(scen_dir.glob("rep*")):
             f = rep_dir / filename
@@ -118,7 +124,7 @@ def build_tables(root):
         if not data:
             continue
         lines += [f"## {title}", "", "| Metrica | " +
-                  " | ".join(SCENARIO_LABEL[s] for s in sorted(data)) + " |",
+                  " | ".join(label(s) for s in sorted(data)) + " |",
                   "|---|" + "---|" * len(data)]
         for mkey, mlabel in METRICS:
             row = [mlabel]
@@ -131,8 +137,9 @@ def build_tables(root):
             lines.append("| " + " | ".join(row) + " |")
         lines.append("")
 
-        # Overhead relativo B->C (custo da criptografia) e A->C (custo total)
-        if "C" in data:
+        # Overhead relativo
+        if "C" in data and ("A" in data or "B" in data):
+            # layout A/B/C: isola o custo do sidecar (A->B) e da criptografia (B->C)
             lines.append("### Overhead relativo (latencia media)")
             base_c, _ = agg(data["C"].get("avg_ms", []))
             for base in ("A", "B"):
@@ -141,6 +148,17 @@ def build_tables(root):
                     if base_v:
                         pct = (base_c - base_v) / base_v * 100.0
                         lines.append(f"- {base} -> C: {pct:+.1f}%")
+            lines.append("")
+        elif "C0" in data:
+            # layout C0-C4: custo de cada condicao vs a base C0
+            lines.append("### Overhead relativo vs C0 (latencia media)")
+            base0, _ = agg(data["C0"].get("avg_ms", []))
+            for s in sorted(data):
+                if s == "C0" or base0 is None:
+                    continue
+                v, _ = agg(data[s].get("avg_ms", []))
+                if v:
+                    lines.append(f"- C0 -> {s}: {(v - base0) / base0 * 100:+.1f}%")
             lines.append("")
 
     return "\n".join(lines), "\n".join(csv_rows)
