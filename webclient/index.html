@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Testbed - Cliente de dev</title>
+<style>
+  :root{
+    --bg:#0f1420; --panel:#171e2e; --panel2:#1e2740; --line:#2a3550;
+    --ink:#e6ebf5; --muted:#8c9bb8; --a:#4aa3ff; --b:#ff6b6b;
+    --ok:#3ecf8e; --warn:#ffcc66; --err:#ff6b6b; --accent:#7c5cff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
+  header{padding:14px 18px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:16px;margin:0;font-weight:650}
+  header .tag{color:var(--muted);font-size:12px}
+  main{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:14px;max-width:1500px;margin:0 auto}
+  @media (max-width:980px){main{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .panel h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 10px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  label{font-size:12px;color:var(--muted);display:block;margin-bottom:3px}
+  input,select{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:7px 9px;font:inherit;min-width:0}
+  input:focus,select:focus{outline:1px solid var(--a);border-color:var(--a)}
+  button{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:7px 12px;font:inherit;cursor:pointer;transition:.12s}
+  button:hover{border-color:var(--a);color:#fff}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  button.primary:hover{filter:brightness(1.1)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line);color:var(--muted)}
+  .pill.on{color:var(--ok);border-color:var(--ok)}
+  .pill.a{color:var(--a);border-color:var(--a)}
+  .pill.b{color:var(--b);border-color:var(--b)}
+  .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+  .muted{color:var(--muted)}
+  .kv{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px dashed var(--line)}
+  .kv span:first-child{color:var(--muted)}
+  .player{border:1px solid var(--line);border-radius:9px;padding:10px;margin-bottom:10px}
+  .player.a{border-left:3px solid var(--a)} .player.b{border-left:3px solid var(--b)}
+  canvas{background:#0b0f18;border:1px solid var(--line);border-radius:8px;width:100%;height:auto;display:block;cursor:crosshair}
+  #log{height:260px;overflow:auto;background:#0b0f18;border:1px solid var(--line);border-radius:8px;padding:8px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
+  .le{padding:3px 0;border-bottom:1px solid #141b2b;white-space:pre-wrap;word-break:break-word}
+  .m-POST{color:var(--warn)} .m-GET{color:var(--a)} .m-WS{color:var(--accent)} .m-ERR{color:var(--err)}
+  .st-2{color:var(--ok)} .st-4,.st-5{color:var(--err)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  details summary{cursor:pointer;color:var(--muted);font-size:12px}
+  .cfggrid{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;align-items:center;margin-top:8px}
+  .cfggrid input{width:100%}
+</style>
+</head>
+<body>
+<header>
+  <h1>Testbed &middot; cliente de dev</h1>
+  <span class="tag">consome auth / inventory / matchmaking / battle (WS) &mdash; ferramenta de dev, fora da medicao</span>
+  <span style="flex:1"></span>
+  <span class="row">
+    <label style="margin:0">Ambiente</label>
+    <select id="env"></select>
+  </span>
+</header>
+
+<main>
+  <!-- ESQUERDA: controle -->
+  <section>
+    <div class="panel">
+      <h2>Endpoints</h2>
+      <div class="cfggrid">
+        <label>auth</label><input id="u-auth" />
+        <label>inventory</label><input id="u-inventory" />
+        <label>matchmaking</label><input id="u-matchmaking" />
+        <label>battle (ws)</label><input id="u-battleWs" />
+      </div>
+      <div class="hint">Trocar o ambiente preenche estas URLs. Em "custom" edite a vontade (ex.: a nuvem).</div>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <h2>Jogadores</h2>
+      <div id="playerA" class="player a">
+        <div class="row" style="justify-content:space-between">
+          <strong><span class="pill a">A</span> Jogador A</strong>
+          <span id="A-state" class="pill">deslogado</span>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <input id="A-device" style="flex:1" />
+          <button data-act="register" data-p="A">Registrar</button>
+          <button data-act="login" data-p="A">Login</button>
+          <button data-act="inv" data-p="A">Inventario</button>
+        </div>
+        <div id="A-info" class="mono muted" style="margin-top:6px">-</div>
+      </div>
+      <div id="playerB" class="player b">
+        <div class="row" style="justify-content:space-between">
+          <strong><span class="pill b">B</span> Jogador B</strong>
+          <span id="B-state" class="pill">deslogado</span>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <input id="B-device" style="flex:1" />
+          <button data-act="register" data-p="B">Registrar</button>
+          <button data-act="login" data-p="B">Login</button>
+          <button data-act="inv" data-p="B">Inventario</button>
+        </div>
+        <div id="B-info" class="mono muted" style="margin-top:6px">-</div>
+      </div>
+      <div class="row" style="margin-top:4px">
+        <button class="primary" id="btn-auto">Partida automatica (registra 2, entra na fila, conecta)</button>
+      </div>
+      <div class="hint">O matchmaking casa 2 jogadores; por isso a partida precisa de A e B na fila.</div>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <h2>Log de requisicoes</h2>
+      <div id="log"></div>
+      <div class="row" style="margin-top:8px;justify-content:space-between">
+        <span class="muted" id="log-count">0 chamadas</span>
+        <button onclick="document.getElementById('log').innerHTML='';logN=0;updLogCount()">limpar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- DIREITA: batalha -->
+  <section>
+    <div class="panel">
+      <h2>Batalha (tempo real via WebSocket)</h2>
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <span>
+          <span class="muted">match:</span> <span id="match-id" class="mono">-</span>
+          &nbsp; <span id="ws-A" class="pill">A ws off</span>
+          <span id="ws-B" class="pill">B ws off</span>
+        </span>
+        <span>
+          <span class="muted">controlar:</span>
+          <label style="display:inline"><input type="radio" name="ctrl" value="A" checked> A</label>
+          <label style="display:inline"><input type="radio" name="ctrl" value="B"> B</label>
+        </span>
+      </div>
+      <canvas id="arena" width="520" height="520"></canvas>
+      <div class="row" style="margin-top:8px">
+        <button id="btn-cast">Lançar magia (ao centro do oponente)</button>
+        <span class="hint" style="margin:0">Clique na arena = mover o jogador selecionado para o ponto.</span>
+      </div>
+      <div id="battle-info" class="grid2" style="margin-top:10px"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// ---------- Configuracao de ambiente ----------
+const ENVS = {
+  "Docker Compose (localhost)": {
+    auth:"http://localhost:8080", inventory:"http://localhost:8081",
+    matchmaking:"http://localhost:8082", battleWs:"ws://localhost:8083/ws"
+  },
+  "kind (port-forward)": {
+    // kubectl port-forward svc/auth-service 8080:8080 (etc.) antes de usar
+    auth:"http://localhost:8080", inventory:"http://localhost:8081",
+    matchmaking:"http://localhost:8082", battleWs:"ws://localhost:8083/ws"
+  },
+  "Custom / nuvem": {
+    auth:"", inventory:"", matchmaking:"", battleWs:""
+  }
+};
+const cfg = {};
+const envSel = document.getElementById("env");
+Object.keys(ENVS).forEach(k=>{const o=document.createElement("option");o.textContent=k;envSel.appendChild(o);});
+const U = k => document.getElementById("u-"+k);
+function applyEnv(name){
+  const e = ENVS[name];
+  ["auth","inventory","matchmaking","battleWs"].forEach(k=>{U(k).value = e[k]; cfg[k]=e[k];});
+}
+["auth","inventory","matchmaking","battleWs"].forEach(k=>U(k).addEventListener("input",()=>cfg[k]=U(k).value.trim()));
+envSel.addEventListener("change",()=>applyEnv(envSel.value));
+applyEnv(Object.keys(ENVS)[0]);
+
+// ---------- Log ----------
+let logN = 0;
+const logEl = document.getElementById("log");
+function updLogCount(){document.getElementById("log-count").textContent = logN+" chamadas";}
+function logLine(cls, text){
+  const d=document.createElement("div"); d.className="le";
+  d.innerHTML = text; logEl.prepend(d);
+}
+function logReq(method, url, status, ms, note){
+  logN++; updLogCount();
+  const sc = status>=200&&status<300 ? "st-2" : (status>=400?"st-4":"");
+  logLine("", `<span class="m-${method}">${method}</span> <span class="${sc}">${status||"ERR"}</span> `
+    + `<span class="muted">${ms!=null?ms+"ms":""}</span>  ${url}` + (note?`\n   ${note}`:""));
+}
+
+// ---------- HTTP helper ----------
+async function api(method, baseKey, path, {token, body}={}){
+  const base = cfg[baseKey];
+  if(!base){ throw new Error("URL de "+baseKey+" vazia (confira o ambiente)"); }
+  const url = base.replace(/\/$/,"") + path;
+  const headers = {}; if(body!==undefined) headers["Content-Type"]="application/json";
+  if(token) headers["Authorization"]="Bearer "+token;
+  const t0=performance.now();
+  let res, txt, data=null;
+  try{
+    res = await fetch(url,{method,headers,body:body!==undefined?JSON.stringify(body):undefined});
+    txt = await res.text(); try{ data = txt?JSON.parse(txt):null; }catch{ data=txt; }
+  }catch(err){
+    logReq(method,url,0,Math.round(performance.now()-t0),`<span class="m-ERR">${err.message}</span>`);
+    throw err;
+  }
+  const ms=Math.round(performance.now()-t0);
+  const note = res.ok ? "" : `<span class="m-ERR">${(data&&data.message)||txt||res.statusText}</span>`;
+  logReq(method,url,res.status,ms,note);
+  if(!res.ok) throw Object.assign(new Error("HTTP "+res.status),{data,status:res.status});
+  return data;
+}
+
+// ---------- Estado dos jogadores ----------
+const P = {
+  A:{device:"", playerId:null, token:null, ws:null, matchId:null},
+  B:{device:"", playerId:null, token:null, ws:null, matchId:null}
+};
+function rndDevice(p){ return "dev-"+p+"-"+Math.random().toString(36).slice(2,8); }
+document.getElementById("A-device").value = rndDevice("A");
+document.getElementById("B-device").value = rndDevice("B");
+
+function setState(p, text, cls){
+  const el=document.getElementById(p+"-state"); el.textContent=text; el.className="pill"+(cls?" "+cls:"");
+}
+function showInfo(p){
+  const s=P[p];
+  document.getElementById(p+"-info").innerHTML =
+    `playerId: ${s.playerId||"-"}\ntoken: ${s.token?s.token.slice(0,24)+"…":"-"}`;
+}
+
+async function register(p){
+  const device = document.getElementById(p+"-device").value.trim() || rndDevice(p);
+  P[p].device = device;
+  try{
+    const r = await api("POST","auth","/api/auth/guest/register",{body:{deviceId:device}});
+    P[p].playerId=r.playerId; P[p].token=r.accessToken; setState(p,"registrado","on"); showInfo(p);
+  }catch(e){
+    if(e.status===409){ return login(p); } // ja existe -> loga
+    setState(p,"erro","");
+  }
+}
+async function login(p){
+  const device = document.getElementById(p+"-device").value.trim();
+  if(!device) return;
+  try{
+    const r = await api("POST","auth","/api/auth/guest/login",{body:{deviceId:device}});
+    P[p].playerId=r.playerId; P[p].token=r.accessToken; setState(p,"logado","on"); showInfo(p);
+  }catch(e){ setState(p,"erro",""); }
+}
+async function inventory(p){
+  const s=P[p]; if(!s.playerId) return alert("Registre/logue o jogador "+p+" primeiro.");
+  try{ await api("GET","inventory","/api/inventory/"+s.playerId,{token:s.token}); }
+  catch(e){ /* ja logado no painel de requests */ }
+}
+async function join(p){
+  const s=P[p]; if(!s.playerId) throw new Error("jogador "+p+" sem playerId");
+  await api("POST","matchmaking","/api/matchmaking/join",{token:s.token,body:{playerId:s.playerId}});
+}
+async function pollStatus(p, tries=20){
+  const s=P[p];
+  for(let i=0;i<tries;i++){
+    try{
+      const st = await api("GET","matchmaking","/api/matchmaking/status/"+s.playerId,{token:s.token});
+      if(st && st.matchId){ s.matchId=st.matchId; return st; }
+    }catch(e){ /* 404 enquanto nao casa; segue tentando */ }
+    await new Promise(r=>setTimeout(r,700));
+  }
+  return null;
+}
+
+// ---------- Batalha / WebSocket ----------
+const canvas=document.getElementById("arena"), ctx=canvas.getContext("2d");
+const WORLD=100; // arena ~100x100 (spawns em 20,50 e 80,50)
+let lastState=null;
+function wsBadge(p,on){ const el=document.getElementById("ws-"+p); el.textContent=`${p} ws ${on?"on":"off"}`; el.className="pill"+(on?" "+(p==="A"?"a":"b"):""); }
+function connectBattle(p){
+  const s=P[p]; if(!s.playerId||!s.matchId) return;
+  const base=(cfg.battleWs||"ws://localhost:8083/ws").replace(/\/$/,"");
+  const url=`${base}?matchId=${s.matchId}&playerId=${s.playerId}`;
+  if(s.ws){ try{s.ws.close();}catch{} }
+  const ws=new WebSocket(url); s.ws=ws;
+  logReq("WS",url,0,null,"conectando…");
+  ws.onopen=()=>{ wsBadge(p,true); logReq("WS",url,101,null,"aberto"); document.getElementById("match-id").textContent=s.matchId; };
+  ws.onclose=()=>{ wsBadge(p,false); };
+  ws.onerror=()=>{ logReq("WS",url,0,null,`<span class="m-ERR">erro de conexao</span>`); };
+  ws.onmessage=ev=>{ try{ lastState=JSON.parse(ev.data); render(); }catch{} };
+}
+function sendInput(type){
+  const p=document.querySelector('input[name=ctrl]:checked').value;
+  const s=P[p]; if(!s.ws||s.ws.readyState!==1) return alert("WS do jogador "+p+" nao esta conectado.");
+  let tx=50,ty=50;
+  if(type==="castSpell" && lastState){
+    const opp=(lastState.players||[]).find(pl=>pl.id!==s.playerId);
+    if(opp){ tx=opp.position.x; ty=opp.position.y; }
+  }
+  s.ws.send(JSON.stringify({type,targetX:tx,targetY:ty}));
+  logReq("WS","(input)",null,null,`${p} -> ${type} (${tx.toFixed(0)},${ty.toFixed(0)})`);
+}
+canvas.addEventListener("click",ev=>{
+  const r=canvas.getBoundingClientRect();
+  const x=(ev.clientX-r.left)/r.width*WORLD, y=(ev.clientY-r.top)/r.height*WORLD;
+  const p=document.querySelector('input[name=ctrl]:checked').value, s=P[p];
+  if(!s.ws||s.ws.readyState!==1) return;
+  s.ws.send(JSON.stringify({type:"move",targetX:x,targetY:y}));
+  logReq("WS","(input)",null,null,`${p} -> move (${x.toFixed(0)},${y.toFixed(0)})`);
+});
+document.getElementById("btn-cast").addEventListener("click",()=>sendInput("castSpell"));
+
+function w2c(v){ return v/WORLD*canvas.width; }
+function render(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // grade
+  ctx.strokeStyle="#15203a"; ctx.lineWidth=1;
+  for(let i=0;i<=10;i++){ const g=i/10*canvas.width; ctx.beginPath();ctx.moveTo(g,0);ctx.lineTo(g,canvas.height);ctx.moveTo(0,g);ctx.lineTo(canvas.width,g);ctx.stroke(); }
+  if(!lastState){ ctx.fillStyle="#52607d";ctx.font="14px system-ui";ctx.fillText("aguardando a partida…",16,26); return; }
+  const info=document.getElementById("battle-info"); info.innerHTML="";
+  (lastState.projectiles||[]).forEach(pr=>{
+    ctx.fillStyle="#ffcc66"; ctx.beginPath(); ctx.arc(w2c(pr.position.x),w2c(pr.position.y),4,0,7); ctx.fill();
+  });
+  (lastState.players||[]).forEach((pl,i)=>{
+    const mine = pl.id===P.A.playerId, col = mine?getCSS("--a"):getCSS("--b");
+    const x=w2c(pl.position.x), y=w2c(pl.position.y);
+    // alcance de alvo
+    if(pl.targetPosition){ ctx.strokeStyle=col+"66"; ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(w2c(pl.targetPosition.x),w2c(pl.targetPosition.y));ctx.stroke(); }
+    ctx.fillStyle=col; ctx.beginPath(); ctx.arc(x,y,13,0,7); ctx.fill();
+    // hp bar
+    const hpw=34, hp=Math.max(0,pl.hp)/pl.maxHp;
+    ctx.fillStyle="#000a"; ctx.fillRect(x-hpw/2,y-24,hpw,5);
+    ctx.fillStyle=hp>.3?getCSS("--ok"):getCSS("--err"); ctx.fillRect(x-hpw/2,y-24,hpw*hp,5);
+    ctx.fillStyle="#fff"; ctx.font="10px ui-monospace"; ctx.textAlign="center";
+    ctx.fillText((mine?"A":"B"),x,y+3.5); ctx.textAlign="left";
+    const d=document.createElement("div"); d.className="player "+(mine?"a":"b");
+    d.innerHTML=`<div class="kv"><span>${mine?"A":"B"} hp</span><span class="mono">${pl.hp}/${pl.maxHp}</span></div>`
+      +`<div class="kv"><span>pos</span><span class="mono">${pl.position.x.toFixed(0)},${pl.position.y.toFixed(0)}</span></div>`;
+    info.appendChild(d);
+  });
+}
+function getCSS(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+render();
+
+// ---------- Fluxo automatico ----------
+async function autoMatch(){
+  const btn=document.getElementById("btn-auto"); btn.disabled=true; btn.textContent="rodando…";
+  try{
+    await register("A"); await register("B");
+    if(!P.A.playerId||!P.B.playerId){ alert("Falha ao registrar os jogadores (confira o log)."); return; }
+    await join("A"); await join("B");
+    setState("A","na fila…"); setState("B","na fila…");
+    const [sa,sb]=await Promise.all([pollStatus("A"),pollStatus("B")]);
+    if(!(sa&&sb&&sa.matchId)){ alert("A partida nao casou a tempo (confira o log)."); return; }
+    setState("A","em partida","on"); setState("B","em partida","on");
+    connectBattle("A"); connectBattle("B");
+  }finally{ btn.disabled=false; btn.textContent="Partida automatica (registra 2, entra na fila, conecta)"; }
+}
+
+// ---------- Ligacoes de UI ----------
+document.querySelectorAll("button[data-act]").forEach(b=>{
+  b.addEventListener("click",()=>{
+    const p=b.dataset.p, act=b.dataset.act;
+    if(act==="register") register(p);
+    else if(act==="login") login(p);
+    else if(act==="inv") inventory(p);
+  });
+});
+document.getElementById("btn-auto").addEventListener("click",autoMatch);
+</script>
+</body>
+</html>
