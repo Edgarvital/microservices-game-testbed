@@ -254,8 +254,24 @@ async function inventory(p){
   try{ await api("GET","inventory","/api/inventory/"+s.playerId,{token:s.token}); }
   catch(e){ /* ja logado no painel de requests */ }
 }
+// Jogador novo nao tem inventario; o battle precisa dele (GetBattleStats) para criar a partida.
+// O endpoint de reward cria o inventario se faltar (EnsureInventory). Damos uma carta do catalogo.
+let starterCardId = null;
+async function getStarterCard(token){
+  if(starterCardId) return starterCardId;
+  const cards = await api("GET","inventory","/api/cards",{token});
+  if(Array.isArray(cards) && cards.length) starterCardId = cards[0].id || cards[0].cardId;
+  return starterCardId;
+}
+async function ensureInventory(p){
+  const s=P[p]; if(!s.playerId) return;
+  const cid = await getStarterCard(s.token);
+  if(!cid) return;
+  await api("POST","inventory",`/api/inventory/${s.playerId}/cards/${cid}/reward`,{token:s.token,body:{amount:3}});
+}
 async function join(p){
   const s=P[p]; if(!s.playerId) throw new Error("jogador "+p+" sem playerId");
+  await ensureInventory(p);   // garante inventario antes de casar (senao o battle rejeita o WS)
   await api("POST","matchmaking","/api/matchmaking/join",{token:s.token,body:{playerId:s.playerId}});
 }
 async function pollStatus(p, tries=20){
