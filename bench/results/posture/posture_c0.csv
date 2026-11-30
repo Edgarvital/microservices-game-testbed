@@ -1,0 +1,8 @@
+cond,tool,metric,value
+c0,trivy,CRITICAL,3
+c0,trivy,HIGH,3
+c0,trivy,MEDIUM,3
+c0,trivy,LOW,3
+c0,kubescape,compliance_score,50.90%
+c0,kubescape,failed_resources,30
+c0,kube-bench,disponivel,NO

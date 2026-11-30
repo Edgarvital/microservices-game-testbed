@@ -60,9 +60,23 @@ Nota: aqui C0->C1 inclui o custo do SIDECAR + da cripto (comparacao "A->C"). O c
 criptografia (~5%) sai no desenho A/B/C do `bench/run.sh` (B->C). Em nuvem multi-no, o overhead
 relativo tende a cair (a latencia de rede fisica dilui o custo fixo do Envoy).
 
+## Postura do cluster (baseline C0)
+
+Varredura rodada com Trivy e Kubescape (instalados via winget; cache do Trivy no D:). Resultado
+citavel (em `bench/results/posture/posture_c0.csv`):
+
+- **Kubescape, framework NSA: 50,90% de conformidade** (30 de 221 recursos falham; 6 de 26
+  controles passam; cobertura de 83%, pois 2 controles de nuvem/kubelet nao sao avaliaveis pelo
+  CLI em kind). Falhas tipicas do baseline desprotegido: filesystem de contêiner imutavel (10%),
+  criptografia de etcd/secrets (0%), audit logs (0%), PSP (0%). Caracteriza bem a postura fraca de
+  um cluster sem endurecimento.
+- Trivy: o relatorio bruto foi gerado, mas o resumo de cluster do `trivy k8s` depende do
+  node-collector e a tabela por severidade ainda precisa de ajuste de parsing (os contadores do CSV
+  sao artefato de grep, nao achados reais). TODO documentado no script; o numero de postura citavel
+  vem do Kubescape.
+
 ## Pendencias
 
 - Numeros finais de desempenho: rodada em nuvem (Hetzner, sob aval de gasto).
-- Scans de postura: instalar Trivy/Kubescape (hoje registraram "indisponivel").
-- `aggregate.py` esta fixado nos cenarios A/B/C; ajustar para o layout C0-C4 (metricas aqui foram
-  extraidas a parte).
+- Trivy: ajustar o parsing da tabela de severidade do `trivy k8s` (node-collector) p/ contagem real.
+- kube-bench: roda como Job no cluster (nao instalado localmente); opcional p/ CIS do plano de controle.

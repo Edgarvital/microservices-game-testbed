@@ -6,7 +6,7 @@
 #
 # Ferramentas (rodadas se presentes no PATH):
 #   - trivy      (trivy k8s ...): vulnerabilidades + misconfiguracao
-#   - kubescape  (kubescape scan framework nsa,cis): postura vs CIS/NSA
+#   - kubescape  (kubescape scan framework NSA): postura vs hardening NSA/CISA
 #   - kube-bench (kube-bench run): conformidade CIS do plano de controle/nos
 #
 # Uso: COND=c0 bash bench/attack/posture-scan.sh
@@ -28,10 +28,12 @@ if have trivy; then
   raw="$OUT_DIR/posture_${COND}_trivy.txt"
   log "trivy k8s (resumo)..."
   trivy k8s --report summary "$@" > "$raw" 2>&1 || true
-  # contagem best-effort por severidade (ajustar ao formato real no dry-run)
+  # Resumo por severidade. NOTA: o resumo de cluster do `trivy k8s` depende do node-collector
+  # Job; se a tabela nao for emitida (ex.: RBAC/no unico), os contadores ficam 0. Ajuste do
+  # formato da tabela fica como TODO; a postura citavel da baseline vem do Kubescape (NSA).
   for sev in CRITICAL HIGH MEDIUM LOW; do
-    n="$(grep -ac "$sev" "$raw" 2>/dev/null || echo 0)"
-    echo "$COND,trivy,$sev,$n" >> "$CSV"
+    n="$(grep -ac "$sev" "$raw" || true)"
+    echo "$COND,trivy,$sev,${n:-0}" >> "$CSV"
   done
 else
   log "trivy ausente (instalar: https://aquasecurity.github.io/trivy)"; echo "$COND,trivy,disponivel,NO" >> "$CSV"
@@ -40,13 +42,16 @@ fi
 # ---- Kubescape ----
 if have kubescape; then
   raw="$OUT_DIR/posture_${COND}_kubescape.txt"
-  log "kubescape scan framework nsa,cis..."
-  kubescape scan framework nsa,cis > "$raw" 2>&1 || true
-  # kubescape imprime um "compliance score"; extrair best-effort
-  score="$(grep -aiE 'compliance score|overall' "$raw" | head -1 | grep -aoE '[0-9]+(\.[0-9]+)?%?' | head -1 || true)"
+  log "kubescape scan framework NSA..."
+  # 'cis' sozinho nao e um framework valido no kubescape 4.x (seria cis-aks-t1.2.0 etc.); NSA
+  # e o hardening de proposito geral e roda no CLI. pretty-printer imprime a linha "Resource
+  # Summary" com <recursos que falham> <total> <score de conformidade %>.
+  kubescape scan framework NSA --format pretty-printer > "$raw" 2>&1 || true
+  summary="$(grep -a 'Resource Summary' "$raw" | head -1 || true)"
+  score="$(echo "$summary" | grep -aoE '[0-9]+(\.[0-9]+)?%' | tail -1 || true)"
+  failed="$(echo "$summary" | grep -aoE '[0-9]+' | head -1 || true)"
   echo "$COND,kubescape,compliance_score,${score:-NA}" >> "$CSV"
-  fails="$(grep -aci 'failed' "$raw" 2>/dev/null || echo 0)"
-  echo "$COND,kubescape,failed_lines,$fails" >> "$CSV"
+  echo "$COND,kubescape,failed_resources,${failed:-NA}" >> "$CSV"
 else
   log "kubescape ausente (instalar: https://kubescape.io)"; echo "$COND,kubescape,disponivel,NO" >> "$CSV"
 fi
