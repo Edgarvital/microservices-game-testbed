@@ -1,0 +1,7 @@
+Sprites (wizard_a.png, wizard_b.png)
+Pacote: Kenney - Tiny Dungeon (tiles 84 e 96)
+Autor: Kenney (https://kenney.nl)
+Licenca: CC0 1.0 Universal (dominio publico; atribuicao nao exigida)
+Fonte: https://opengameart.org/content/tiny-dungeon
+
+Projetil e fundo da arena sao desenhados proceduralmente (canvas), sem asset externo.

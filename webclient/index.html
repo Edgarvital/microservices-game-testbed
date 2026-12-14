@@ -137,8 +137,9 @@
       </div>
       <canvas id="arena" width="520" height="520"></canvas>
       <div class="row" style="margin-top:8px">
-        <button id="btn-cast">Lançar magia (ao centro do oponente)</button>
-        <span class="hint" style="margin:0">Clique na arena = mover o jogador selecionado para o ponto.</span>
+        <button class="primary" id="btn-sim">Simular (auto-duelo)</button>
+        <button id="btn-cast">Lançar magia (no oponente)</button>
+        <span class="hint" style="margin:0">Simular = os dois lutam sozinhos. Ou clique na arena para mover quem está selecionado.</span>
       </div>
       <div id="battle-info" class="grid2" style="margin-top:10px"></div>
     </div>
@@ -288,77 +289,206 @@ async function pollStatus(p, tries=20){
 
 // ---------- Batalha / WebSocket ----------
 const canvas=document.getElementById("arena"), ctx=canvas.getContext("2d");
+ctx.imageSmoothingEnabled=false; // pixel art nitida (sprites 16px)
 const WORLD=100; // arena ~100x100 (spawns em 20,50 e 80,50)
-let lastState=null;
+let lastState=null, winner=null;
+const effects=[];                 // numeros de dano flutuantes
+const particles=[];               // rastro de projeteis / impacto
+const prevHp={};                  // id -> hp anterior (detecta dano)
+const COOLDOWN=1100;              // ritmo do feitico (ms, so no cliente)
+const lastCast={A:0,B:0};
+function getCSS(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+// sprites opcionais (CC0). Se o arquivo faltar, cai no desenho vetorial.
+const SPR={};
+function loadSpr(key,src){ const im=new Image(); im.onload=()=>SPR[key]=im; im.src=src; }
+loadSpr("a","assets/wizard_a.png");
+loadSpr("b","assets/wizard_b.png");
+// projetil e fundo sao procedurais (canvas); se quiser trocar por sprite,
+// basta criar assets/fireball.png e assets/arena.png e chamar loadSpr aqui.
+
+function lblOf(id){ return id===P.A.playerId?"A":"B"; }
 function wsBadge(p,on){ const el=document.getElementById("ws-"+p); el.textContent=`${p} ws ${on?"on":"off"}`; el.className="pill"+(on?" "+(p==="A"?"a":"b"):""); }
-function connectBattle(p){
+function connectBattle(p, attempt=0){
   const s=P[p]; if(!s.playerId||!s.matchId) return;
   const base=(cfg.battleWs||"ws://localhost:8083/ws").replace(/\/$/,"");
   const url=`${base}?matchId=${s.matchId}&playerId=${s.playerId}`;
   if(s.ws){ try{s.ws.close();}catch{} }
-  const ws=new WebSocket(url); s.ws=ws;
-  logReq("WS",url,null,null,"conectando…");
-  ws.onopen=()=>{ wsBadge(p,true); logReq("WS",url,101,null,"aberto"); document.getElementById("match-id").textContent=s.matchId; };
-  ws.onclose=()=>{ wsBadge(p,false); };
-  ws.onerror=()=>{ logReq("WS",url,0,null,`<span class="m-ERR">erro de conexao</span>`); };
-  ws.onmessage=ev=>{ try{ lastState=JSON.parse(ev.data); render(); }catch{} };
+  const ws=new WebSocket(url); s.ws=ws; let opened=false;
+  if(attempt===0) logReq("WS",url,null,null,"conectando…");
+  ws.onopen=()=>{ opened=true; wsBadge(p,true); logReq("WS",url,101,null,"aberto"); document.getElementById("match-id").textContent=s.matchId; };
+  // a room do battle nasce de forma assincrona (evento Redis + gRPC); se conectar
+  // antes dela existir, o server fecha o WS. Tentamos de novo algumas vezes.
+  ws.onclose=()=>{ wsBadge(p,false);
+    if(s.ws===ws && !opened){
+      if(attempt<6){ setTimeout(()=>connectBattle(p,attempt+1), 500); }
+      else logReq("WS",url,0,null,`<span class="m-ERR">erro de conexao (room nao disponivel)</span>`);
+    }
+  };
+  ws.onerror=()=>{};
+  ws.onmessage=ev=>{ try{ onSnapshot(JSON.parse(ev.data)); }catch{} };
 }
-function sendInput(type){
-  const p=document.querySelector('input[name=ctrl]:checked').value;
-  const s=P[p]; if(!s.ws||s.ws.readyState!==1) return alert("WS do jogador "+p+" nao esta conectado.");
-  let tx=50,ty=50;
-  if(type==="CastSpell" && lastState){
-    const opp=(lastState.players||[]).find(pl=>pl.id!==s.playerId);
-    if(opp){ tx=opp.position.x; ty=opp.position.y; }
-  }
-  s.ws.send(JSON.stringify({type,targetX:tx,targetY:ty}));
-  logReq("WS","(input)",null,null,`${p} -> ${type} (${tx.toFixed(0)},${ty.toFixed(0)})`);
-}
-canvas.addEventListener("click",ev=>{
-  const r=canvas.getBoundingClientRect();
-  const x=(ev.clientX-r.left)/r.width*WORLD, y=(ev.clientY-r.top)/r.height*WORLD;
-  const p=document.querySelector('input[name=ctrl]:checked').value, s=P[p];
-  if(!s.ws||s.ws.readyState!==1) return;
-  s.ws.send(JSON.stringify({type:"Move",targetX:x,targetY:y}));
-  logReq("WS","(input)",null,null,`${p} -> move (${x.toFixed(0)},${y.toFixed(0)})`);
-});
-document.getElementById("btn-cast").addEventListener("click",()=>sendInput("CastSpell"));
 
-function w2c(v){ return v/WORLD*canvas.width; }
-function render(){
-  ctx.clearRect(0,0,canvas.width,canvas.height);
-  // grade
-  ctx.strokeStyle="#15203a"; ctx.lineWidth=1;
-  for(let i=0;i<=10;i++){ const g=i/10*canvas.width; ctx.beginPath();ctx.moveTo(g,0);ctx.lineTo(g,canvas.height);ctx.moveTo(0,g);ctx.lineTo(canvas.width,g);ctx.stroke(); }
-  if(!lastState){ ctx.fillStyle="#52607d";ctx.font="14px system-ui";ctx.fillText("aguardando a partida…",16,26); return; }
-  const info=document.getElementById("battle-info"); info.innerHTML="";
-  (lastState.projectiles||[]).forEach(pr=>{
-    ctx.fillStyle="#ffcc66"; ctx.beginPath(); ctx.arc(w2c(pr.position.x),w2c(pr.position.y),4,0,7); ctx.fill();
+// ---------- envio de inputs ----------
+function castReady(p){ return performance.now()-lastCast[p] >= COOLDOWN; }
+function doMove(p,x,y){
+  const s=P[p]; if(!s.ws||s.ws.readyState!==1) return;
+  s.ws.send(JSON.stringify({type:"Move",targetX:x,targetY:y}));
+}
+function doCast(p,quiet){
+  const s=P[p]; if(!s.ws||s.ws.readyState!==1){ if(!quiet) alert("WS do jogador "+p+" nao esta conectado."); return false; }
+  if(!castReady(p)) return false;
+  let tx=50,ty=50;
+  if(lastState){ const opp=(lastState.players||[]).find(pl=>pl.id!==s.playerId); if(opp){tx=opp.position.x;ty=opp.position.y;} }
+  s.ws.send(JSON.stringify({type:"CastSpell",targetX:tx,targetY:ty}));
+  lastCast[p]=performance.now();
+  logReq("WS","(input)",null,null,`${p} -> CastSpell (${tx.toFixed(0)},${ty.toFixed(0)})`);
+  return true;
+}
+
+// ---------- processa snapshot do servidor ----------
+function onSnapshot(data){
+  const players=data.players||[];
+  players.forEach(pl=>{
+    const prev=prevHp[pl.id];
+    if(prev!=null && pl.hp<prev){
+      effects.push({x:pl.position.x,y:pl.position.y,text:"-"+(prev-pl.hp),color:"#ffd36b",ttl:900,max:900});
+      burst(pl.position.x,pl.position.y, lblOf(pl.id)==="A"?getCSS("--a"):getCSS("--b"));
+    }
+    prevHp[pl.id]=pl.hp;
+    if(pl.hp<=0 && !winner){
+      const other=players.find(o=>o.id!==pl.id);
+      winner=other?lblOf(other.id):"?"; stopSim();
+    }
   });
-  (lastState.players||[]).forEach((pl,i)=>{
-    const mine = pl.id===P.A.playerId, col = mine?getCSS("--a"):getCSS("--b");
-    const x=w2c(pl.position.x), y=w2c(pl.position.y);
-    // alcance de alvo
-    if(pl.targetPosition){ ctx.strokeStyle=col+"66"; ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(w2c(pl.targetPosition.x),w2c(pl.targetPosition.y));ctx.stroke(); }
-    ctx.fillStyle=col; ctx.beginPath(); ctx.arc(x,y,13,0,7); ctx.fill();
-    // hp bar
-    const hpw=34, hp=Math.max(0,pl.hp)/pl.maxHp;
-    ctx.fillStyle="#000a"; ctx.fillRect(x-hpw/2,y-24,hpw,5);
-    ctx.fillStyle=hp>.3?getCSS("--ok"):getCSS("--err"); ctx.fillRect(x-hpw/2,y-24,hpw*hp,5);
-    ctx.fillStyle="#fff"; ctx.font="10px ui-monospace"; ctx.textAlign="center";
-    ctx.fillText((mine?"A":"B"),x,y+3.5); ctx.textAlign="left";
-    const d=document.createElement("div"); d.className="player "+(mine?"a":"b");
-    d.innerHTML=`<div class="kv"><span>${mine?"A":"B"} hp</span><span class="mono">${pl.hp}/${pl.maxHp}</span></div>`
+  (data.projectiles||[]).forEach(pr=>{
+    const c=pr.ownerId===P.A.playerId?getCSS("--a"):getCSS("--b");
+    particles.push({x:pr.position.x,y:pr.position.y,vx:0,vy:0,r:3,color:c,ttl:260,max:260});
+  });
+  lastState=data; updateInfoPanel(players);
+}
+function burst(x,y,color){
+  for(let i=0;i<10;i++){ const a=Math.random()*6.28, sp=0.4+Math.random()*1.2;
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,r:2+Math.random()*2,color,ttl:420,max:420}); }
+}
+function updateInfoPanel(players){
+  const info=document.getElementById("battle-info"); info.innerHTML="";
+  players.forEach(pl=>{
+    const lbl=lblOf(pl.id);
+    const d=document.createElement("div"); d.className="player "+(lbl==="A"?"a":"b");
+    d.innerHTML=`<div class="kv"><span>${lbl} hp</span><span class="mono">${Math.max(0,pl.hp)}/${pl.maxHp}</span></div>`
       +`<div class="kv"><span>pos</span><span class="mono">${pl.position.x.toFixed(0)},${pl.position.y.toFixed(0)}</span></div>`;
     info.appendChild(d);
   });
 }
-function getCSS(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
-render();
+
+// ---------- desenho continuo (requestAnimationFrame) ----------
+function w2c(v){ return v/WORLD*canvas.width; }
+let _last=performance.now();
+function frame(ts){ const dt=ts-_last; _last=ts; draw(dt); requestAnimationFrame(frame); }
+function draw(dt){
+  if(SPR.bg){ ctx.drawImage(SPR.bg,0,0,canvas.width,canvas.height); }
+  else{ ctx.fillStyle="#0b0f18"; ctx.fillRect(0,0,canvas.width,canvas.height); }
+  ctx.strokeStyle="#15203a"; ctx.lineWidth=1;
+  for(let i=0;i<=10;i++){ const g=i/10*canvas.width; ctx.beginPath();ctx.moveTo(g,0);ctx.lineTo(g,canvas.height);ctx.moveTo(0,g);ctx.lineTo(canvas.width,g);ctx.stroke(); }
+  if(!lastState){ ctx.fillStyle="#52607d";ctx.font="14px system-ui";ctx.fillText("aguardando a partida…",16,26); return; }
+
+  // particulas
+  for(let i=particles.length-1;i>=0;i--){ const pa=particles[i]; pa.ttl-=dt; if(pa.ttl<=0){particles.splice(i,1);continue;}
+    pa.x+=pa.vx*dt/16; pa.y+=pa.vy*dt/16; const k=pa.ttl/pa.max;
+    ctx.globalAlpha=k*0.8; ctx.fillStyle=pa.color; ctx.beginPath();ctx.arc(w2c(pa.x),w2c(pa.y),pa.r*(0.5+k),0,7);ctx.fill(); ctx.globalAlpha=1; }
+
+  // projeteis
+  (lastState.projectiles||[]).forEach(pr=>{
+    const x=w2c(pr.position.x), y=w2c(pr.position.y);
+    const c=pr.ownerId===P.A.playerId?getCSS("--a"):getCSS("--b");
+    if(SPR.fx){ const sz=22; ctx.drawImage(SPR.fx,x-sz/2,y-sz/2,sz,sz); }
+    else{ const g=ctx.createRadialGradient(x,y,0,x,y,11); g.addColorStop(0,"#fff"); g.addColorStop(.4,c); g.addColorStop(1,"transparent");
+      ctx.fillStyle=g; ctx.beginPath();ctx.arc(x,y,11,0,7);ctx.fill(); }
+  });
+
+  // jogadores
+  (lastState.players||[]).forEach(pl=>{
+    const lbl=lblOf(pl.id), col=lbl==="A"?getCSS("--a"):getCSS("--b");
+    const x=w2c(pl.position.x), y=w2c(pl.position.y);
+    if(pl.targetPosition){ ctx.strokeStyle=col+"55"; ctx.setLineDash([4,4]); ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(w2c(pl.targetPosition.x),w2c(pl.targetPosition.y));ctx.stroke(); ctx.setLineDash([]); }
+    ctx.strokeStyle=castReady(lbl)?col:"#39415c"; ctx.lineWidth=2; ctx.beginPath();ctx.arc(x,y,18,0,7);ctx.stroke();
+    const spr=SPR[lbl==="A"?"a":"b"];
+    ctx.globalAlpha=pl.hp<=0?0.35:1;
+    if(spr){ const sz=34; ctx.drawImage(spr,x-sz/2,y-sz/2,sz,sz); }
+    else{ ctx.fillStyle=col; ctx.beginPath();ctx.arc(x,y,13,0,7);ctx.fill();
+      ctx.fillStyle="#fff"; ctx.font="10px ui-monospace"; ctx.textAlign="center"; ctx.fillText(lbl,x,y+3.5); ctx.textAlign="left"; }
+    ctx.globalAlpha=1;
+    const hpw=38, hp=Math.max(0,pl.hp)/pl.maxHp;
+    ctx.fillStyle="#000a"; ctx.fillRect(x-hpw/2,y-30,hpw,5);
+    ctx.fillStyle=hp>.3?getCSS("--ok"):getCSS("--err"); ctx.fillRect(x-hpw/2,y-30,hpw*hp,5);
+  });
+
+  // numeros de dano
+  for(let i=effects.length-1;i>=0;i--){ const e=effects[i]; e.ttl-=dt; if(e.ttl<=0){effects.splice(i,1);continue;}
+    const k=e.ttl/e.max, x=w2c(e.x), y=w2c(e.y)-26-30*(1-k);
+    ctx.globalAlpha=Math.min(1,k*1.6); ctx.fillStyle=e.color; ctx.font="bold 15px ui-monospace"; ctx.textAlign="center";
+    ctx.fillText(e.text,x,y); ctx.textAlign="left"; ctx.globalAlpha=1; }
+
+  if(winner){
+    ctx.fillStyle="#000b"; ctx.fillRect(0,canvas.height/2-32,canvas.width,64);
+    ctx.fillStyle=winner==="A"?getCSS("--a"):getCSS("--b");
+    ctx.font="bold 26px system-ui"; ctx.textAlign="center";
+    ctx.fillText("Jogador "+winner+" venceu!",canvas.width/2,canvas.height/2+9); ctx.textAlign="left";
+  }
+}
+requestAnimationFrame(frame);
+
+// ---------- interacao manual ----------
+canvas.addEventListener("click",ev=>{
+  const r=canvas.getBoundingClientRect();
+  const x=(ev.clientX-r.left)/r.width*WORLD, y=(ev.clientY-r.top)/r.height*WORLD;
+  const p=document.querySelector('input[name=ctrl]:checked').value;
+  doMove(p,x,y);
+  logReq("WS","(input)",null,null,`${p} -> move (${x.toFixed(0)},${y.toFixed(0)})`);
+});
+document.getElementById("btn-cast").addEventListener("click",()=>doCast(document.querySelector('input[name=ctrl]:checked').value));
+
+// ---------- auto-duelo (so no cliente, usa os inputs Move/CastSpell) ----------
+let simTimer=null;
+const simAngle={A:Math.random()*6.28, B:Math.random()*6.28+3.14};
+function simTick(){
+  if(!lastState||winner) return;
+  const players=lastState.players||[];
+  ["A","B"].forEach(p=>{
+    const s=P[p]; if(!s.ws||s.ws.readyState!==1) return;
+    const me=players.find(pl=>pl.id===s.playerId), opp=players.find(pl=>pl.id!==s.playerId);
+    if(!me||!opp) return;
+    simAngle[p]+=0.6;
+    const desired=28;
+    let tx=opp.position.x+Math.cos(simAngle[p])*desired;
+    let ty=opp.position.y+Math.sin(simAngle[p])*desired;
+    tx=Math.max(6,Math.min(94,tx)); ty=Math.max(6,Math.min(94,ty));
+    doMove(p,tx,ty); doCast(p,true);
+  });
+}
+function startSim(){
+  if(simTimer) return;
+  if(!(P.A.ws&&P.B.ws)){ alert("Conecte uma partida primeiro (Partida automatica)."); return; }
+  winner=null; simTimer=setInterval(simTick,450);
+  const b=document.getElementById("btn-sim"); b.textContent="Parar simulação";
+}
+function stopSim(){
+  if(simTimer){ clearInterval(simTimer); simTimer=null; }
+  const b=document.getElementById("btn-sim"); if(b) b.textContent="Simular (auto-duelo)";
+}
+function waitConnectedThenSim(tries=0){
+  const ok=P.A.ws&&P.A.ws.readyState===1 && P.B.ws&&P.B.ws.readyState===1;
+  if(ok){ startSim(); return; }
+  if(tries<25) setTimeout(()=>waitConnectedThenSim(tries+1),400);
+}
+function resetBattle(){ winner=null; effects.length=0; particles.length=0; for(const k in prevHp) delete prevHp[k]; stopSim(); }
+document.getElementById("btn-sim").addEventListener("click",()=>simTimer?stopSim():startSim());
 
 // ---------- Fluxo automatico ----------
 async function autoMatch(){
   const btn=document.getElementById("btn-auto"); btn.disabled=true; btn.textContent="rodando…";
+  resetBattle();
   try{
     await register("A"); await register("B");
     if(!P.A.playerId||!P.B.playerId){ alert("Falha ao registrar os jogadores (confira o log)."); return; }
@@ -368,6 +498,7 @@ async function autoMatch(){
     if(!(sa&&sb&&sa.matchId)){ alert("A partida nao casou a tempo (confira o log)."); return; }
     setState("A","em partida","on"); setState("B","em partida","on");
     connectBattle("A"); connectBattle("B");
+    waitConnectedThenSim(); // ja comeca o auto-duelo quando ambos abrirem
   }finally{ btn.disabled=false; btn.textContent="Partida automatica (registra 2, entra na fila, conecta)"; }
 }
 
