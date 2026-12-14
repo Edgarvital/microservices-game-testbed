@@ -185,7 +185,7 @@ function logLine(cls, text){
 function logReq(method, url, status, ms, note){
   logN++; updLogCount();
   const sc = status>=200&&status<300 ? "st-2" : (status>=400?"st-4":"");
-  logLine("", `<span class="m-${method}">${method}</span> <span class="${sc}">${status||"ERR"}</span> `
+  logLine("", `<span class="m-${method}">${method}</span> <span class="${sc}">${status==null?"···":(status||"ERR")}</span> `
     + `<span class="muted">${ms!=null?ms+"ms":""}</span>  ${url}` + (note?`\n   ${note}`:""));
 }
 
@@ -297,7 +297,7 @@ function connectBattle(p){
   const url=`${base}?matchId=${s.matchId}&playerId=${s.playerId}`;
   if(s.ws){ try{s.ws.close();}catch{} }
   const ws=new WebSocket(url); s.ws=ws;
-  logReq("WS",url,0,null,"conectando…");
+  logReq("WS",url,null,null,"conectando…");
   ws.onopen=()=>{ wsBadge(p,true); logReq("WS",url,101,null,"aberto"); document.getElementById("match-id").textContent=s.matchId; };
   ws.onclose=()=>{ wsBadge(p,false); };
   ws.onerror=()=>{ logReq("WS",url,0,null,`<span class="m-ERR">erro de conexao</span>`); };
@@ -307,7 +307,7 @@ function sendInput(type){
   const p=document.querySelector('input[name=ctrl]:checked').value;
   const s=P[p]; if(!s.ws||s.ws.readyState!==1) return alert("WS do jogador "+p+" nao esta conectado.");
   let tx=50,ty=50;
-  if(type==="castSpell" && lastState){
+  if(type==="CastSpell" && lastState){
     const opp=(lastState.players||[]).find(pl=>pl.id!==s.playerId);
     if(opp){ tx=opp.position.x; ty=opp.position.y; }
   }
@@ -319,10 +319,10 @@ canvas.addEventListener("click",ev=>{
   const x=(ev.clientX-r.left)/r.width*WORLD, y=(ev.clientY-r.top)/r.height*WORLD;
   const p=document.querySelector('input[name=ctrl]:checked').value, s=P[p];
   if(!s.ws||s.ws.readyState!==1) return;
-  s.ws.send(JSON.stringify({type:"move",targetX:x,targetY:y}));
+  s.ws.send(JSON.stringify({type:"Move",targetX:x,targetY:y}));
   logReq("WS","(input)",null,null,`${p} -> move (${x.toFixed(0)},${y.toFixed(0)})`);
 });
-document.getElementById("btn-cast").addEventListener("click",()=>sendInput("castSpell"));
+document.getElementById("btn-cast").addEventListener("click",()=>sendInput("CastSpell"));
 
 function w2c(v){ return v/WORLD*canvas.width; }
 function render(){
