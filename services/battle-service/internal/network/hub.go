@@ -31,11 +31,13 @@ func (h *Hub) Register(matchID, playerID string, conn *websocket.Conn) {
 	h.connections[matchID][playerID] = conn
 }
 
-func (h *Hub) Unregister(matchID, playerID string) {
+func (h *Hub) Unregister(matchID, playerID string, conn *websocket.Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if room, ok := h.connections[matchID]; ok {
-		if conn, exists := room[playerID]; exists {
+		// So remove se a conexao armazenada ainda for esta. Em reconexao com o
+		// mesmo playerID, o handler antigo nao pode derrubar o socket novo.
+		if cur, exists := room[playerID]; exists && cur == conn {
 			_ = conn.Close()
 			delete(room, playerID)
 		}

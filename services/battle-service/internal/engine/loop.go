@@ -39,7 +39,15 @@ func stepRoom(room *domain.GameRoom, dt float64) {
 updates:
 	room.Mu.Lock()
 	for _, player := range room.Players {
-		moveTowards(&player.Position, player.TargetPosition, player.MoveSpeed*dt)
+		speed := player.MoveSpeed
+		if player.SlowTicksLeft > 0 {
+			speed = player.MoveSpeed * (1 - player.SlowFactor)
+			player.SlowTicksLeft--
+			if player.SlowTicksLeft <= 0 {
+				player.SlowFactor = 0
+			}
+		}
+		moveTowards(&player.Position, player.TargetPosition, speed*dt)
 	}
 
 	updated := room.Projectiles[:0]
@@ -57,6 +65,10 @@ updates:
 				player.HP -= projectile.Damage
 				if player.HP < 0 {
 					player.HP = 0
+				}
+				if projectile.SlowSeconds > 0 && projectile.SlowFactor > 0 {
+					player.SlowTicksLeft = int(projectile.SlowSeconds * ticksPerSecond)
+					player.SlowFactor = projectile.SlowFactor
 				}
 				hit = true
 				break

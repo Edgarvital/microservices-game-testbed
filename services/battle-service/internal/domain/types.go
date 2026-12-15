@@ -15,6 +15,20 @@ type BattleStats struct {
 	MaxHP      int     `json:"maxHp"`
 	BaseDamage int     `json:"baseDamage"`
 	MoveSpeed  float64 `json:"moveSpeed"`
+	Spells     []Spell `json:"spells"`
+}
+
+// Spell e um feitico derivado de uma carta do inventario (vem do inventory via gRPC).
+type Spell struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Kind        string  `json:"kind"` // Fireball | Frost | Lightning
+	Damage      int     `json:"damage"`
+	Speed       float64 `json:"speed"`
+	Radius      float64 `json:"radius"`
+	SlowFactor  float64 `json:"slowFactor"`
+	SlowSeconds float64 `json:"slowSeconds"`
+	CooldownMs  int     `json:"cooldownMs"`
 }
 
 type Player struct {
@@ -25,15 +39,21 @@ type Player struct {
 	HP            int      `json:"hp"`
 	MaxHP         int      `json:"maxHp"`
 	BaseDamage    int      `json:"baseDamage"`
+	Spells        []Spell  `json:"spells"`
+	SlowTicksLeft int      `json:"slowTicks"`
+	SlowFactor    float64  `json:"-"`
 }
 
 type Projectile struct {
-	ID       string   `json:"id"`
-	OwnerID  string   `json:"ownerId"`
-	Position Vector2D `json:"position"`
-	Velocity Vector2D `json:"velocity"`
-	Damage   int      `json:"damage"`
-	Radius   float64  `json:"radius"`
+	ID          string   `json:"id"`
+	OwnerID     string   `json:"ownerId"`
+	Position    Vector2D `json:"position"`
+	Velocity    Vector2D `json:"velocity"`
+	Damage      int      `json:"damage"`
+	Radius      float64  `json:"radius"`
+	Kind        string   `json:"kind"`
+	SlowFactor  float64  `json:"-"`
+	SlowSeconds float64  `json:"-"`
 }
 
 type GameStateSnapshot struct {
@@ -51,9 +71,10 @@ const (
 )
 
 type PlayerInput struct {
-	PlayerID string
-	Type     PlayerInputType
-	Target   Vector2D
+	PlayerID   string
+	Type       PlayerInputType
+	Target     Vector2D
+	SpellIndex int
 }
 
 type MatchFoundEvent struct {
@@ -103,6 +124,7 @@ func NewPlayer(id string, position Vector2D, stats BattleStats) *Player {
 		HP:            stats.MaxHP,
 		MaxHP:         stats.MaxHP,
 		BaseDamage:    stats.BaseDamage,
+		Spells:        stats.Spells,
 	}
 }
 
@@ -132,14 +154,36 @@ func (r *GameRoom) HandleInput(input PlayerInput) {
 			return
 		}
 
-		velocity := Vector2D{X: direction.X / length * 18, Y: direction.Y / length * 18}
+		// Seleciona o feitico (carta) pelo indice; sem cartas, cai no projetil generico.
+		speed, damage, radius := 18.0, player.BaseDamage, 0.6
+		kind, slowFactor, slowSeconds := "", 0.0, 0.0
+		if n := len(player.Spells); n > 0 {
+			idx := input.SpellIndex
+			if idx < 0 || idx >= n {
+				idx = 0
+			}
+			sp := player.Spells[idx]
+			speed, damage, radius = sp.Speed, sp.Damage, sp.Radius
+			kind, slowFactor, slowSeconds = sp.Kind, sp.SlowFactor, sp.SlowSeconds
+			if speed <= 0 {
+				speed = 18
+			}
+			if radius <= 0 {
+				radius = 0.6
+			}
+		}
+
+		velocity := Vector2D{X: direction.X / length * speed, Y: direction.Y / length * speed}
 		r.Projectiles = append(r.Projectiles, Projectile{
-			ID:       randomID(),
-			OwnerID:  player.ID,
-			Position: player.Position,
-			Velocity: velocity,
-			Damage:   player.BaseDamage,
-			Radius:   0.6,
+			ID:          randomID(),
+			OwnerID:     player.ID,
+			Position:    player.Position,
+			Velocity:    velocity,
+			Damage:      damage,
+			Radius:      radius,
+			Kind:        kind,
+			SlowFactor:  slowFactor,
+			SlowSeconds: slowSeconds,
 		})
 	}
 }

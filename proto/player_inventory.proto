@@ -17,4 +17,18 @@ message GetBattleStatsResponse {
   int32 max_hp = 1;
   int32 base_damage = 2;
   double move_speed = 3;
+  repeated Spell spells = 4;
+}
+
+// Feitico derivado de uma carta do inventario do jogador.
+message Spell {
+  string id = 1;            // id da carta
+  string name = 2;
+  string kind = 3;          // Fireball | Frost | Lightning
+  int32 damage = 4;
+  double speed = 5;         // unidades/seg do projetil
+  double radius = 6;        // raio de acerto/area
+  double slow_factor = 7;   // 0..1 reducao de move speed do alvo (Frost)
+  double slow_seconds = 8;  // duracao da lentidao
+  int32 cooldown_ms = 9;    // cadencia sugerida (aplicada no cliente)
 }

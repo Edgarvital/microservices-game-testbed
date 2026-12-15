@@ -44,18 +44,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.hub.Register(matchID, playerID, conn)
-	defer s.hub.Unregister(matchID, playerID)
-
+	// Envia o snapshot inicial ANTES de registrar no hub: depois do Register, a
+	// goroutine de broadcast passa a escrever nesta conexao, e gorilla/websocket
+	// nao permite escritas concorrentes. Assim o hub e o unico writer da conexao.
 	if snapshot := room.Snapshot(); snapshot.MatchID != "" {
 		_ = conn.WriteJSON(snapshot)
 	}
 
+	s.hub.Register(matchID, playerID, conn)
+	defer s.hub.Unregister(matchID, playerID, conn)
+
 	for {
 		var raw struct {
-			Type   string  `json:"type"`
-			TargetX float64 `json:"targetX"`
-			TargetY float64 `json:"targetY"`
+			Type       string  `json:"type"`
+			TargetX    float64 `json:"targetX"`
+			TargetY    float64 `json:"targetY"`
+			SpellIndex int     `json:"spellIndex"`
 		}
 		if err := conn.ReadJSON(&raw); err != nil {
 			return
@@ -72,7 +76,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		select {
-		case room.Inputs <- domain.PlayerInput{PlayerID: playerID, Type: inputType, Target: domain.Vector2D{X: raw.TargetX, Y: raw.TargetY}}:
+		case room.Inputs <- domain.PlayerInput{PlayerID: playerID, Type: inputType, Target: domain.Vector2D{X: raw.TargetX, Y: raw.TargetY}, SpellIndex: raw.SpellIndex}:
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
