@@ -48,6 +48,8 @@
   details summary{cursor:pointer;color:var(--muted);font-size:12px}
   .cfggrid{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;align-items:center;margin-top:8px}
   .cfggrid input{width:100%}
+  .spell{font-size:12px;padding:5px 9px;border-radius:7px;background:var(--panel2)}
+  .spell .k{font-size:10px;opacity:.75;margin-left:4px}
 </style>
 </head>
 <body>
@@ -141,6 +143,7 @@
         <button id="btn-cast">Lançar magia (no oponente)</button>
         <span class="hint" style="margin:0">Simular = os dois lutam sozinhos. Ou clique na arena para mover quem está selecionado.</span>
       </div>
+      <div id="spellbar" class="row" style="margin-top:8px;gap:6px"></div>
       <div id="battle-info" class="grid2" style="margin-top:10px"></div>
     </div>
   </section>
@@ -256,19 +259,22 @@ async function inventory(p){
   catch(e){ /* ja logado no painel de requests */ }
 }
 // Jogador novo nao tem inventario; o battle precisa dele (GetBattleStats) para criar a partida.
-// O endpoint de reward cria o inventario se faltar (EnsureInventory). Damos uma carta do catalogo.
-let starterCardId = null;
-async function getStarterCard(token){
-  if(starterCardId) return starterCardId;
+// O reward cria o inventario se faltar (EnsureInventory). Damos TODAS as cartas do catalogo,
+// para o jogador ter os 3 feiticos (cada carta vira um feitico no battle via gRPC).
+let catalogCards = null;
+async function getCatalog(token){
+  if(catalogCards) return catalogCards;
   const cards = await api("GET","inventory","/api/cards",{token});
-  if(Array.isArray(cards) && cards.length) starterCardId = cards[0].id || cards[0].cardId;
-  return starterCardId;
+  catalogCards = Array.isArray(cards) ? cards : [];
+  return catalogCards;
 }
 async function ensureInventory(p){
   const s=P[p]; if(!s.playerId) return;
-  const cid = await getStarterCard(s.token);
-  if(!cid) return;
-  await api("POST","inventory",`/api/inventory/${s.playerId}/cards/${cid}/reward`,{token:s.token,body:{amount:3}});
+  const cards = await getCatalog(s.token);
+  for(const c of cards){
+    const cid = c.id || c.cardId; if(!cid) continue;
+    await api("POST","inventory",`/api/inventory/${s.playerId}/cards/${cid}/reward`,{token:s.token,body:{amount:1}});
+  }
 }
 async function join(p){
   const s=P[p]; if(!s.playerId) throw new Error("jogador "+p+" sem playerId");
@@ -295,9 +301,13 @@ let lastState=null, winner=null;
 const effects=[];                 // numeros de dano flutuantes
 const particles=[];               // rastro de projeteis / impacto
 const prevHp={};                  // id -> hp anterior (detecta dano)
-const COOLDOWN=1100;              // ritmo do feitico (ms, so no cliente)
-const lastCast={A:0,B:0};
+const COOLDOWN=1100;              // ritmo padrao (ms) se o feitico nao trouxer cooldownMs
+const lastCast={A:{},B:{}};       // ultimo cast por jogador e por indice de feitico
+const spellsOf={A:[],B:[]};       // feiticos (cartas) de cada jogador, vindos do snapshot
+const simSpell={A:0,B:0};         // rodizio de feiticos no auto-duelo
+const KIND_COLORS={Fireball:"#ff7a3c", Frost:"#5ad6ff", Lightning:"#ffe14d"};
 function getCSS(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function kindColor(k){ return KIND_COLORS[k]||getCSS("--warn"); }
 
 // sprites opcionais (CC0). Se o arquivo faltar, cai no desenho vetorial.
 const SPR={};
@@ -314,35 +324,46 @@ function connectBattle(p, attempt=0){
   const base=(cfg.battleWs||"ws://localhost:8083/ws").replace(/\/$/,"");
   const url=`${base}?matchId=${s.matchId}&playerId=${s.playerId}`;
   if(s.ws){ try{s.ws.close();}catch{} }
-  const ws=new WebSocket(url); s.ws=ws; let opened=false;
+  const ws=new WebSocket(url); s.ws=ws; let opened=false, settled=false;
   if(attempt===0) logReq("WS",url,null,null,"conectando…");
-  ws.onopen=()=>{ opened=true; wsBadge(p,true); logReq("WS",url,101,null,"aberto"); document.getElementById("match-id").textContent=s.matchId; };
-  // a room do battle nasce de forma assincrona (evento Redis + gRPC); se conectar
-  // antes dela existir, o server fecha o WS. Tentamos de novo algumas vezes.
-  ws.onclose=()=>{ wsBadge(p,false);
+  // Watchdog: abrir dois WS no mesmo instante trava o handshake no cliente sem
+  // disparar onclose/onerror (so neste cenario de navegador; irrelevante p/ a
+  // medicao). Se nao abrir a tempo, forcamos o retry (reconectar funciona).
+  const retry=()=>{
+    if(settled) return; settled=true;
     if(s.ws===ws && !opened){
-      if(attempt<6){ setTimeout(()=>connectBattle(p,attempt+1), 500); }
+      try{ws.onopen=ws.onclose=ws.onerror=ws.onmessage=null;}catch{}
+      try{ws.close();}catch{}
+      if(attempt<14){ setTimeout(()=>connectBattle(p,attempt+1), 300); }
       else logReq("WS",url,0,null,`<span class="m-ERR">erro de conexao (room nao disponivel)</span>`);
     }
   };
+  const wd=setTimeout(retry, 4000);
+  ws.onopen=()=>{ opened=true; settled=true; clearTimeout(wd); wsBadge(p,true); logReq("WS",url,101,null,"aberto"); document.getElementById("match-id").textContent=s.matchId; };
+  // a room do battle nasce de forma assincrona (evento Redis + gRPC); se conectar
+  // antes dela existir, o server fecha o WS. Tentamos de novo algumas vezes.
+  ws.onclose=()=>{ wsBadge(p,false); clearTimeout(wd); retry(); };
   ws.onerror=()=>{};
   ws.onmessage=ev=>{ try{ onSnapshot(JSON.parse(ev.data)); }catch{} };
 }
 
 // ---------- envio de inputs ----------
-function castReady(p){ return performance.now()-lastCast[p] >= COOLDOWN; }
+function spellCooldown(p,idx){ const sp=(spellsOf[p]||[])[idx]; return (sp&&sp.cooldownMs)?sp.cooldownMs:COOLDOWN; }
+function castReady(p,idx=0){ const t=(lastCast[p]||{})[idx]||0; return performance.now()-t >= spellCooldown(p,idx); }
+function anyReady(p){ const n=(spellsOf[p]||[]).length||1; for(let i=0;i<n;i++) if(castReady(p,i)) return true; return false; }
 function doMove(p,x,y){
   const s=P[p]; if(!s.ws||s.ws.readyState!==1) return;
   s.ws.send(JSON.stringify({type:"Move",targetX:x,targetY:y}));
 }
-function doCast(p,quiet){
+function doCast(p,quiet,idx=0){
   const s=P[p]; if(!s.ws||s.ws.readyState!==1){ if(!quiet) alert("WS do jogador "+p+" nao esta conectado."); return false; }
-  if(!castReady(p)) return false;
+  if(!castReady(p,idx)) return false;
   let tx=50,ty=50;
   if(lastState){ const opp=(lastState.players||[]).find(pl=>pl.id!==s.playerId); if(opp){tx=opp.position.x;ty=opp.position.y;} }
-  s.ws.send(JSON.stringify({type:"CastSpell",targetX:tx,targetY:ty}));
-  lastCast[p]=performance.now();
-  logReq("WS","(input)",null,null,`${p} -> CastSpell (${tx.toFixed(0)},${ty.toFixed(0)})`);
+  s.ws.send(JSON.stringify({type:"CastSpell",spellIndex:idx,targetX:tx,targetY:ty}));
+  if(!lastCast[p]) lastCast[p]={}; lastCast[p][idx]=performance.now();
+  const nm=((spellsOf[p]||[])[idx]||{}).name||"CastSpell";
+  logReq("WS","(input)",null,null,`${p} -> ${nm} (${tx.toFixed(0)},${ty.toFixed(0)})`);
   return true;
 }
 
@@ -361,11 +382,12 @@ function onSnapshot(data){
       winner=other?lblOf(other.id):"?"; stopSim();
     }
   });
+  players.forEach(pl=>{ spellsOf[lblOf(pl.id)] = pl.spells||[]; });
   (data.projectiles||[]).forEach(pr=>{
-    const c=pr.ownerId===P.A.playerId?getCSS("--a"):getCSS("--b");
+    const c=pr.kind?kindColor(pr.kind):(pr.ownerId===P.A.playerId?getCSS("--a"):getCSS("--b"));
     particles.push({x:pr.position.x,y:pr.position.y,vx:0,vy:0,r:3,color:c,ttl:260,max:260});
   });
-  lastState=data; updateInfoPanel(players);
+  lastState=data; updateInfoPanel(players); renderSpellBar();
 }
 function burst(x,y,color){
   for(let i=0;i<10;i++){ const a=Math.random()*6.28, sp=0.4+Math.random()*1.2;
@@ -401,10 +423,10 @@ function draw(dt){
   // projeteis
   (lastState.projectiles||[]).forEach(pr=>{
     const x=w2c(pr.position.x), y=w2c(pr.position.y);
-    const c=pr.ownerId===P.A.playerId?getCSS("--a"):getCSS("--b");
-    if(SPR.fx){ const sz=22; ctx.drawImage(SPR.fx,x-sz/2,y-sz/2,sz,sz); }
-    else{ const g=ctx.createRadialGradient(x,y,0,x,y,11); g.addColorStop(0,"#fff"); g.addColorStop(.4,c); g.addColorStop(1,"transparent");
-      ctx.fillStyle=g; ctx.beginPath();ctx.arc(x,y,11,0,7);ctx.fill(); }
+    const c=pr.kind?kindColor(pr.kind):(pr.ownerId===P.A.playerId?getCSS("--a"):getCSS("--b"));
+    const rad=11*(pr.radius&&pr.radius>1?1.5:1); // Fireball (raio maior) desenha maior
+    const g=ctx.createRadialGradient(x,y,0,x,y,rad); g.addColorStop(0,"#fff"); g.addColorStop(.4,c); g.addColorStop(1,"transparent");
+    ctx.fillStyle=g; ctx.beginPath();ctx.arc(x,y,rad,0,7);ctx.fill();
   });
 
   // jogadores
@@ -412,7 +434,8 @@ function draw(dt){
     const lbl=lblOf(pl.id), col=lbl==="A"?getCSS("--a"):getCSS("--b");
     const x=w2c(pl.position.x), y=w2c(pl.position.y);
     if(pl.targetPosition){ ctx.strokeStyle=col+"55"; ctx.setLineDash([4,4]); ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(w2c(pl.targetPosition.x),w2c(pl.targetPosition.y));ctx.stroke(); ctx.setLineDash([]); }
-    ctx.strokeStyle=castReady(lbl)?col:"#39415c"; ctx.lineWidth=2; ctx.beginPath();ctx.arc(x,y,18,0,7);ctx.stroke();
+    ctx.strokeStyle=anyReady(lbl)?col:"#39415c"; ctx.lineWidth=2; ctx.beginPath();ctx.arc(x,y,18,0,7);ctx.stroke();
+    if(pl.slowTicks>0){ ctx.strokeStyle=KIND_COLORS.Frost; ctx.lineWidth=2.5; ctx.beginPath();ctx.arc(x,y,21,0,7);ctx.stroke(); }
     const spr=SPR[lbl==="A"?"a":"b"];
     ctx.globalAlpha=pl.hp<=0?0.35:1;
     if(spr){ const sz=34; ctx.drawImage(spr,x-sz/2,y-sz/2,sz,sz); }
@@ -447,7 +470,27 @@ canvas.addEventListener("click",ev=>{
   doMove(p,x,y);
   logReq("WS","(input)",null,null,`${p} -> move (${x.toFixed(0)},${y.toFixed(0)})`);
 });
-document.getElementById("btn-cast").addEventListener("click",()=>doCast(document.querySelector('input[name=ctrl]:checked').value));
+// ---------- barra de feiticos (cartas do jogador controlado) ----------
+const selSpell={A:0,B:0};
+function ctrlP(){ return document.querySelector('input[name=ctrl]:checked').value; }
+let spellbarSig="";
+function renderSpellBar(){
+  const p=ctrlP(); const spells=spellsOf[p]||[];
+  const sig=p+"|"+spells.map(s=>s.id+s.kind).join(",");
+  if(sig===spellbarSig) return; spellbarSig=sig;
+  const bar=document.getElementById("spellbar"); bar.innerHTML="";
+  if(!spells.length){ bar.innerHTML='<span class="hint" style="margin:0">sem feiticos (jogador sem cartas)</span>'; return; }
+  spells.forEach((sp,i)=>{
+    const b=document.createElement("button"); b.className="spell";
+    const col=kindColor(sp.kind); b.style.borderColor=col; b.style.color=col;
+    b.innerHTML=`${sp.name}<span class="k">${sp.kind} · ${sp.damage}dmg</span>`;
+    b.title=`${sp.kind} — dano ${sp.damage}, cd ${sp.cooldownMs}ms`+(sp.slowFactor?`, lentidao ${Math.round(sp.slowFactor*100)}%/${sp.slowSeconds}s`:"");
+    b.addEventListener("click",()=>{ selSpell[p]=i; doCast(p,false,i); });
+    bar.appendChild(b);
+  });
+}
+document.getElementById("btn-cast").addEventListener("click",()=>{ const p=ctrlP(); doCast(p,false,selSpell[p]||0); });
+document.querySelectorAll('input[name=ctrl]').forEach(r=>r.addEventListener("change",()=>{ spellbarSig=""; renderSpellBar(); }));
 
 // ---------- auto-duelo (so no cliente, usa os inputs Move/CastSpell) ----------
 let simTimer=null;
@@ -464,7 +507,11 @@ function simTick(){
     let tx=opp.position.x+Math.cos(simAngle[p])*desired;
     let ty=opp.position.y+Math.sin(simAngle[p])*desired;
     tx=Math.max(6,Math.min(94,tx)); ty=Math.max(6,Math.min(94,ty));
-    doMove(p,tx,ty); doCast(p,true);
+    doMove(p,tx,ty);
+    const spells=spellsOf[p]||[];
+    if(spells.length){ // rodizia entre os feiticos prontos (varia os tipos na tela)
+      for(let k=0;k<spells.length;k++){ const idx=(simSpell[p]+k)%spells.length; if(castReady(p,idx)){ doCast(p,true,idx); simSpell[p]=(idx+1)%spells.length; break; } }
+    } else doCast(p,true,0);
   });
 }
 function startSim(){
@@ -477,12 +524,26 @@ function stopSim(){
   if(simTimer){ clearInterval(simTimer); simTimer=null; }
   const b=document.getElementById("btn-sim"); if(b) b.textContent="Simular (auto-duelo)";
 }
+function connectAthenB(){
+  // Abrir dois WebSockets concorrentes na MESMA pagina trava o handshake do
+  // primeiro (de abas/clientes separados funciona; so a demo de 1 pagina sofre,
+  // e isso e irrelevante p/ a medicao, que usa clientes distintos). Serializamos:
+  // conecta o A, espera ele abrir de fato, so entao conecta o B.
+  connectBattle("A");
+  const waitOpenThenB=(n=0)=>{
+    if(P.B.ws) return;                               // ja conectou o B
+    if(P.A.ws && P.A.ws.readyState===1){ connectBattle("B"); return; }
+    if(n<120) setTimeout(()=>waitOpenThenB(n+1),250); // ate ~30s
+    else connectBattle("B");                          // fallback
+  };
+  waitOpenThenB();
+}
 function waitConnectedThenSim(tries=0){
   const ok=P.A.ws&&P.A.ws.readyState===1 && P.B.ws&&P.B.ws.readyState===1;
   if(ok){ startSim(); return; }
-  if(tries<25) setTimeout(()=>waitConnectedThenSim(tries+1),400);
+  if(tries<75) setTimeout(()=>waitConnectedThenSim(tries+1),400); // ate 30s (handshake do 1o WS pode demorar neste cenario de demo)
 }
-function resetBattle(){ winner=null; effects.length=0; particles.length=0; for(const k in prevHp) delete prevHp[k]; stopSim(); }
+function resetBattle(){ winner=null; effects.length=0; particles.length=0; for(const k in prevHp) delete prevHp[k]; spellsOf.A=[]; spellsOf.B=[]; lastCast.A={}; lastCast.B={}; spellbarSig=""; stopSim(); }
 document.getElementById("btn-sim").addEventListener("click",()=>simTimer?stopSim():startSim());
 
 // ---------- Fluxo automatico ----------
@@ -497,7 +558,10 @@ async function autoMatch(){
     const [sa,sb]=await Promise.all([pollStatus("A"),pollStatus("B")]);
     if(!(sa&&sb&&sa.matchId)){ alert("A partida nao casou a tempo (confira o log)."); return; }
     setState("A","em partida","on"); setState("B","em partida","on");
-    connectBattle("A"); connectBattle("B");
+    // Escalona as duas conexoes: abrir os dois WebSockets no mesmo tick faz o
+    // primeiro handshake travar (so no mesmo navegador; irrelevante p/ a medicao,
+    // que usa clientes distintos). Conecta o B so depois do A abrir.
+    connectAthenB();
     waitConnectedThenSim(); // ja comeca o auto-duelo quando ambos abrirem
   }finally{ btn.disabled=false; btn.textContent="Partida automatica (registra 2, entra na fila, conecta)"; }
 }
