@@ -543,7 +543,16 @@ function waitConnectedThenSim(tries=0){
   if(ok){ startSim(); return; }
   if(tries<75) setTimeout(()=>waitConnectedThenSim(tries+1),400); // ate 30s (handshake do 1o WS pode demorar neste cenario de demo)
 }
-function resetBattle(){ winner=null; effects.length=0; particles.length=0; for(const k in prevHp) delete prevHp[k]; spellsOf.A=[]; spellsOf.B=[]; lastCast.A={}; lastCast.B={}; spellbarSig=""; stopSim(); }
+function resetBattle(){
+  winner=null; lastState=null; effects.length=0; particles.length=0;
+  for(const k in prevHp) delete prevHp[k];
+  spellsOf.A=[]; spellsOf.B=[]; lastCast.A={}; lastCast.B={}; spellbarSig="";
+  stopSim();
+  // Fecha os WS da partida anterior (sem disparar o retry) e zera as refs; senao
+  // o WS antigo continua mandando o snapshot final (HP 0) e re-trava no vencedor,
+  // e a guarda de connectAthenB impede o B de reconectar na nova room.
+  ["A","B"].forEach(p=>{ const s=P[p]; if(s.ws){ try{ s.ws.onopen=s.ws.onclose=s.ws.onerror=s.ws.onmessage=null; s.ws.close(); }catch{} s.ws=null; wsBadge(p,false); } });
+}
 document.getElementById("btn-sim").addEventListener("click",()=>simTimer?stopSim():startSim());
 
 // ---------- Fluxo automatico ----------
