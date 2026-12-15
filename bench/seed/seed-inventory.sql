@@ -18,3 +18,15 @@ ON CONFLICT ("PlayerId") DO UPDATE
       "BaseAttack" = EXCLUDED."BaseAttack",
       "Power" = EXCLUDED."Power",
       "LastUpdate" = EXCLUDED."LastUpdate";
+
+-- Cartas do jogador de teste: uma de cada arquetipo (Bola de Fogo/Geada/Tempestade).
+-- Desde que as cartas viram feiticos na batalha, GetBattleStats deriva um Spell por carta.
+-- Sem estas linhas o gRPC responde (caminho feliz) mas sem feiticos, subrepresentando o
+-- trabalho do caminho medido. Os ids das cartas casam com os arquetipos semeados em "Cards".
+INSERT INTO "PlayerCards" ("PlayerId", "CardId", "CurrentLevel", "CountDuplicates", "DateObtained", "LastUpgrade")
+VALUES
+  ('11111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', 3, 0, now() AT TIME ZONE 'utc', NULL),
+  ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 2, 0, now() AT TIME ZONE 'utc', NULL),
+  ('11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333', 1, 0, now() AT TIME ZONE 'utc', NULL)
+ON CONFLICT ("PlayerId", "CardId") DO UPDATE
+  SET "CurrentLevel" = EXCLUDED."CurrentLevel";
