@@ -67,6 +67,11 @@ mesh_off() {
 vault_on() {
   kubectl apply -f "$REPO_ROOT/deploy/k8s/vault/vault-dev.yaml" >/dev/null
   kubectl rollout status deploy/vault -n "$NAMESPACE" --timeout=120s >/dev/null 2>&1 || true
+  # Vault dev guarda os segredos em memoria e os perde a cada restart do pod; o Job de
+  # seed, ja Completed de uma ativacao anterior, nao re-roda sozinho. Recria o Job sempre
+  # para re-semear, senao GetJwtSecret cai em 404 e auth/inventory entram em CrashLoop.
+  kubectl delete job vault-seed -n "$NAMESPACE" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+  kubectl apply -f "$REPO_ROOT/deploy/k8s/vault/vault-dev.yaml" >/dev/null
   kubectl wait --for=condition=complete job/vault-seed -n "$NAMESPACE" --timeout=120s >/dev/null 2>&1 || true
   kubectl set env deploy/auth-service deploy/inventory-service -n "$NAMESPACE" \
     Secrets__Provider=Vault Vault__Address=http://vault:8200 Vault__Token=root >/dev/null
